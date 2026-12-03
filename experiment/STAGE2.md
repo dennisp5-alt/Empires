@@ -1,0 +1,7 @@
+# Stage 2A — actual native simulation integration
+The first rules probe passed at d802dbf08bfcab0ce4ecda762fa24ff3a81dcf12.
+This second probe is deliberately bounded: it uses the real upstream C++ simulation and in-memory scenario initializer, with a 48x48 flat original map and original unit, building, resource, civilisation and terrain data. No CD data, graphics archive, original AI scripts or Android build are needed. It replaces the entry point only in a disposable checkout of the pinned upstream code, with lighter CI compilation settings.
+
+Assertions: two independent settlements, six original citizens, original health, berry and timber nodes, 1500 fixed ticks, command-driven movement and arrival, citizen training and exact food deduction, unaffected second player, matching same-seed digests on two successive runs. These are proposed checks until CI completes. Digests cover the engine's selected state, not every simulation field or cross-device determinism.
+
+This is not a full skirmish: both sides are human-controlled in the fixture; there is no UI, AI, gathering/return loop, construction loop or combat assertion yet. The explicit in-memory scenario avoids legacy starting-villager identifiers and procedural map resource-art dependencies. If native integration passes, add original role-based gathering, construction and combat checks before an independent AI. The full renderer and APK remain out of scope.
