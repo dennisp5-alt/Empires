@@ -1,0 +1,512 @@
+{
+  "terrain_restrictions": [
+    [
+      1000,
+      0
+    ],
+    [
+      0,
+      1000
+    ]
+  ],
+  "units": {
+    "1000": {
+      "name": "Citizen",
+      "label": "Citizen",
+      "type": 70,
+      "class": 10,
+      "hp": 40,
+      "los": 5,
+      "size": [
+        0.35,
+        0.35
+      ],
+      "speed": 0.85,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [
+        [
+          4,
+          -1,
+          2
+        ]
+      ],
+      "damage_graphics": [],
+      "attacks": [],
+      "armours": [],
+      "costs": [
+        [
+          0,
+          45,
+          1
+        ],
+        [
+          4,
+          1,
+          0
+        ]
+      ],
+      "work_rate": 0.4,
+      "carry": 10,
+      "train_loc": 1002,
+      "train_time": 20,
+      "tasks": [
+        [
+          5,
+          20,
+          -1,
+          0,
+          0.5,
+          1,
+          0,
+          -1,
+          1
+        ],
+        [
+          5,
+          21,
+          -1,
+          1,
+          0.5,
+          1,
+          1,
+          -1,
+          1
+        ]
+      ]
+    },
+    "1001": {
+      "name": "Club warrior",
+      "label": "Club warrior",
+      "type": 70,
+      "class": 11,
+      "hp": 65,
+      "los": 5,
+      "size": [
+        0.35,
+        0.35
+      ],
+      "speed": 0.95,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [
+        [
+          4,
+          -1,
+          2
+        ]
+      ],
+      "damage_graphics": [],
+      "attacks": [
+        [
+          4,
+          8
+        ]
+      ],
+      "armours": [
+        [
+          4,
+          1
+        ]
+      ],
+      "costs": [
+        [
+          0,
+          50,
+          1
+        ],
+        [
+          1,
+          15,
+          1
+        ],
+        [
+          4,
+          1,
+          0
+        ]
+      ],
+      "reload": 1.5,
+      "max_range": 0.5,
+      "train_loc": 1004,
+      "train_time": 25
+    },
+    "1002": {
+      "name": "Settlement",
+      "label": "Settlement",
+      "type": 80,
+      "class": 12,
+      "hp": 800,
+      "los": 5,
+      "size": [
+        1.5,
+        1.5
+      ],
+      "speed": 0,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [
+        [
+          4,
+          10,
+          4
+        ]
+      ],
+      "damage_graphics": [],
+      "attacks": [],
+      "armours": [],
+      "costs": [
+        [
+          1,
+          200,
+          1
+        ],
+        [
+          2,
+          50,
+          1
+        ]
+      ],
+      "train_time": 100
+    },
+    "1003": {
+      "name": "Shelter",
+      "label": "Shelter",
+      "type": 80,
+      "class": 12,
+      "hp": 180,
+      "los": 5,
+      "size": [
+        0.5,
+        0.5
+      ],
+      "speed": 0,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [
+        [
+          4,
+          5,
+          4
+        ]
+      ],
+      "damage_graphics": [],
+      "attacks": [],
+      "armours": [],
+      "costs": [
+        [
+          1,
+          25,
+          1
+        ]
+      ],
+      "train_time": 20
+    },
+    "1004": {
+      "name": "Warrior lodge",
+      "label": "Warrior lodge",
+      "type": 80,
+      "class": 12,
+      "hp": 350,
+      "los": 5,
+      "size": [
+        1,
+        1
+      ],
+      "speed": 0,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [],
+      "damage_graphics": [],
+      "attacks": [],
+      "armours": [],
+      "costs": [
+        [
+          1,
+          100,
+          1
+        ]
+      ],
+      "train_time": 40
+    },
+    "1005": {
+      "name": "Wild berries",
+      "label": "Wild berries",
+      "type": 10,
+      "class": 20,
+      "hp": 1,
+      "los": 5,
+      "size": [
+        0.35,
+        0.35
+      ],
+      "speed": 0,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [
+        [
+          0,
+          150,
+          0
+        ]
+      ],
+      "damage_graphics": [],
+      "attacks": [],
+      "armours": [],
+      "costs": []
+    },
+    "1006": {
+      "name": "Timber grove",
+      "label": "Timber grove",
+      "type": 90,
+      "class": 21,
+      "hp": 100,
+      "los": 5,
+      "size": [
+        0.35,
+        0.35
+      ],
+      "speed": 0,
+      "enabled": 1,
+      "terrain_restriction": 0,
+      "storage": [
+        [
+          1,
+          200,
+          0
+        ]
+      ],
+      "damage_graphics": [],
+      "attacks": [],
+      "armours": [],
+      "costs": []
+    }
+  },
+  "techs": {},
+  "effects": {},
+  "civs": [
+    {
+      "id": 0,
+      "name": "Neutral",
+      "resources": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "enabled": [
+        1005,
+        1006
+      ]
+    },
+    {
+      "id": 1,
+      "name": "First Settlement",
+      "resources": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        -1,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "enabled": [
+        1000,
+        1001,
+        1002,
+        1003,
+        1004
+      ]
+    }
+  ]
+}
