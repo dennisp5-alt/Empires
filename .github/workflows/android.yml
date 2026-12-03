@@ -50,9 +50,29 @@ jobs:
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk"
-          sdkmanager --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          # Hosted runners may provide the SDK without putting sdkmanager on PATH.
+          manager="$(command -v sdkmanager || true)"
+          if [ -z "$manager" ]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$manager" ]; then
+            curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+            unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+            mkdir -p "$sdk/cmdline-tools"
+            mv /tmp/android-tools/cmdline-tools "$sdk/cmdline-tools/ci"
+            manager="$sdk/cmdline-tools/ci/bin/sdkmanager"
+          fi
+          test -x "$manager"
+          # yes can receive SIGPIPE when sdkmanager finishes; check sdkmanager itself.
+          set +o pipefail
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          set -o pipefail
+          "$manager" --sdk_root="$sdk" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          test -x "$sdk/build-tools/35.0.0/apksigner"
           mkdir -p "$HOME/.android" "$HOME/.config/godot" build
-          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
           cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
