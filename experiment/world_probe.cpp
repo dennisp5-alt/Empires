@@ -10,6 +10,12 @@
 #include "ecs/Simulation.h"
 #include "ecs/Digest.h"
 #include "ecs/Players.h"
+#include "ecs/Population.h"
+#include "ecs/Combat.h"
+#include "ecs/Victory.h"
+#include "ecs/components/Worker.h"
+#include <algorithm>
+#include <cstdlib>
 #include "ecs/components/Building.h"
 #include "ecs/components/Identity.h"
 #include "ecs/components/Health.h"
@@ -32,7 +38,7 @@ std::vector<entt::entity> find(entt::registry& reg, int id, Core::PlayerId p) {
     return result;
 }
 struct Outcome { uint64_t initial; uint64_t after_move; uint64_t final; };
-Outcome match(uint32_t seed) {
+Outcome match(uint32_t seed, int stage) {
     Core::GameSetup setup{};
     setup.seed = seed;
     setup.map_size = 48;
@@ -123,23 +129,142 @@ Outcome match(uint32_t seed) {
     check(find(reg,1000,1).size() == 4, "production creates a citizen");
     check(ECS::Players::Resource(*economy,Core::Rules::Res::Food) == food - Fixed32(45), "training deducts original cost");
     check(find(reg,1000,2).size() == 3, "opposing player unaffected");
+    auto tick = [&](int n) { for (int t=0;t<n;++t) sim.Update(16); };
+    auto until = [&](auto done, int limit, const char* label) {
+        for (int t=0;t<limit;++t) {
+            if (done()) return;
+            sim.Update(16);
+        }
+        check(done(), label);
+    };
+    auto stock = [&](int p,int kind) {
+        return ECS::Players::Resource(*ECS::Players::Find(reg,p),kind);
+    };
+    auto command = [&](auto order) { Core::CommandQueue::Get().PushCommand(order); };
+    auto nearest_node = [&](int kind) {
+        entt::entity node = entt::null;
+        for (auto e : reg.view<C::Identity,C::Resource,C::Transform>()) {
+            if (reg.get<C::Identity>(e).unit_id == kind &&
+                reg.get<C::Transform>(e).position.x < Fixed32(24)) node = e;
+        }
+        check(node != entt::null, "nearby original resource exists");
+        return node;
+    };
+    auto complete = [&](int kind) {
+        auto sites = find(reg,kind,1);
+        return sites.size() == 1 && reg.all_of<C::Building>(sites.front()) &&
+               reg.get<C::Building>(sites.front()).state == C::BuildingState::Complete;
+    };
+    if (stage >= 2) {
+        auto crew = find(reg,1000,1);
+        std::sort(crew.begin(),crew.end());
+        auto berry = nearest_node(1005), timber_node = nearest_node(1006);
+        // A deliberately small food node tests the final partial load.
+        reg.get<C::Resource>(berry).current_amount = 12;
+        const auto f0 = stock(1,Core::Rules::Res::Food);
+        const auto w0 = stock(1,Core::Rules::Res::Wood);
+        const auto enemy_f = stock(2,Core::Rules::Res::Food);
+        const auto enemy_w = stock(2,Core::Rules::Res::Wood);
+        command(Core::GatherCommand{crew[0],berry,1});
+        command(Core::GatherCommand{crew[1],timber_node,1});
+        until([&]{return stock(1,Core::Rules::Res::Food) == f0 + Fixed32(12) &&
+                         stock(1,Core::Rules::Res::Wood) >= w0 + Fixed32(10);},
+              18000,"two workers gather, carry and deposit; depleted food delivers final partial load");
+        check(!reg.valid(berry) || !reg.all_of<C::Resource>(berry), "depleted food node removed");
+        check(stock(2,Core::Rules::Res::Food)==enemy_f && stock(2,Core::Rules::Res::Wood)==enemy_w,
+              "opposing economy unchanged by gathering");
+        const int remaining = reg.get<C::Resource>(timber_node).current_amount;
+        const int carried = reg.get<C::Worker>(crew[1]).carried[static_cast<int>(Core::ResourceType::Wood)];
+        check(remaining + carried + (stock(1,Core::Rules::Res::Wood)-w0).ToInt() == 200,
+              "wood conservation: resource plus carried plus deposited");
+        command(Core::StopCommand{crew[0],1});
+        command(Core::StopCommand{crew[1],1});
+        tick(1);
+        std::cout << "PASS 2B gathering, depletion, resource conservation and ownership\n";
+        const int cap = ECS::Population::Capacity(reg,1);
+        const auto wood = stock(1,Core::Rules::Res::Wood);
+        // Wrong owner and occupied land must not spend or create anything.
+        command(Core::BuildCommand{crew[2],1003,19,19,2});
+        command(Core::BuildCommand{crew[2],1003,10,10,1});
+        tick(1);
+        check(find(reg,1003,1).empty() && find(reg,1003,2).empty() &&
+              stock(1,Core::Rules::Res::Wood)==wood, "invalid construction rejected");
+        const auto save_wood = stock(1,Core::Rules::Res::Wood);
+        ECS::Players::SetResource(*ECS::Players::Find(reg,1),Core::Rules::Res::Wood,Fixed32(0));
+        command(Core::BuildCommand{crew[2],1003,18,10,1});
+        tick(1);
+        check(find(reg,1003,1).empty() && stock(1,Core::Rules::Res::Wood)==Fixed32(0),
+              "unaffordable construction rejected");
+        ECS::Players::SetResource(*ECS::Players::Find(reg,1),Core::Rules::Res::Wood,save_wood);
+        command(Core::BuildCommand{crew[2],1003,18,10,1});
+        tick(1);
+        check(find(reg,1003,1).size()==1 && !complete(1003), "real foundation created");
+        check(stock(1,Core::Rules::Res::Wood)==wood-Fixed32(25), "shelter price paid once");
+        // A second builder joins the same foundation without paying again.
+        command(Core::BuildCommand{crew[3],1003,18,10,1});
+        tick(1);
+        check(find(reg,1003,1).size()==1 && stock(1,Core::Rules::Res::Wood)==wood-Fixed32(25),
+              "shared construction does not duplicate cost or foundation");
+        until([&]{return complete(1003);},6000,"shelter construction completes");
+        check(ECS::Population::Capacity(reg,1)==cap+5,"housing increases capacity by five");
+        check(reg.get<C::Health>(find(reg,1003,1).front()).current_hp==180,"completed shelter health");
+        std::cout << "PASS 2B construction, shared work, invalid orders and population expansion\n";
+        if (stage >= 3) {
+            const auto lodge_wood=stock(1,Core::Rules::Res::Wood);
+            command(Core::BuildCommand{crew[2],1004,20,12,1});
+            until([&]{return complete(1004);},8000,"warrior lodge construction");
+            check(stock(1,Core::Rules::Res::Wood)==lodge_wood-Fixed32(100),"lodge construction cost");
+            auto lodge=find(reg,1004,1).front();
+            auto food_before=stock(1,Core::Rules::Res::Food);
+            auto wood_before=stock(1,Core::Rules::Res::Wood);
+            command(Core::TrainCommand{lodge,1001,1});
+            until([&]{return find(reg,1001,1).size()==1;},4000,"military production");
+            check(stock(1,Core::Rules::Res::Food)==food_before-Fixed32(50) &&
+                  stock(1,Core::Rules::Res::Wood)==wood_before-Fixed32(15),"warrior costs");
+            auto warrior=find(reg,1001,1).front();
+            check(reg.get<C::Health>(warrior).current_hp==65,"warrior health");
+            auto enemy=find(reg,1000,2);
+            std::sort(enemy.begin(),enemy.end());
+            // Cross-player and friendly attack orders must be rejected.
+            const int friendly_hp=reg.get<C::Health>(crew[0]).current_hp;
+            command(Core::AttackCommand{warrior,crew[0],1});
+            command(Core::AttackCommand{warrior,enemy[0],2});
+            tick(250);
+            check(reg.get<C::Health>(crew[0]).current_hp==friendly_hp &&
+                  reg.get<C::Health>(enemy[0]).current_hp==40,"invalid attacks have no effect");
+            for (auto target:enemy) {
+                command(Core::AttackCommand{warrior,target,1});
+                until([&]{return !ECS::Combat::Alive(reg,target);},12000,"enemy citizen defeated by real combat");
+            }
+            std::cout << "PASS 2C military production, command ownership and melee combat\n";
+            command(Core::AttackCommand{warrior,t2.front(),1});
+            until([&]{return !ECS::Combat::Alive(reg,t2.front());},16000,"enemy settlement defeated by real combat");
+            tick(200);
+            auto victory=ECS::Victory::Read(reg);
+            check(victory && victory->over && victory->Won(1) && victory->Defeated(2),
+                  "conquest victory awarded after eliminating opposing settlement");
+            std::cout << "PASS 2C building destruction and conquest victory\n";
+        }
+    }
     outcome.final = ECS::Digest::Of(reg);
     return outcome;
 }
 int main(int argc,char** argv) {
     try {
-        check(argc == 2, "usage: world_probe pack-directory");
+        check(argc == 2 || argc == 3, "usage: world_probe pack-directory [stage 1|2|3]");
+        const int stage = argc == 3 ? std::atoi(argv[2]) : 1;
+        check(stage>=1 && stage<=3,"valid stage");
         std::string dir = argv[1];
         auto& cfg = Core::ConfigManager::Get();
         check(Core::Rules::Load(dir+"/rules.json"),"rules loaded");
         check(cfg.LoadExtractedData(dir+"/units.json",dir+"/graphics.json"),"original identities loaded");
         check(cfg.LoadTerrainData(dir+"/terrain.json"),"original terrain loaded");
         check(cfg.LoadInterfaceData(dir+"/interface.json"),"original interface metadata loaded");
-        auto a = match(42);
-        auto b = match(42);
+        auto a = match(42,stage);
+        auto b = match(42,stage);
         check(a.initial == b.initial && a.after_move == b.after_move && a.final == b.final,
               "same-seed identical native world digests");
-        std::cout << "PASS: original world, two players, resource nodes, movement, citizen production and repeat-run digests " << a.final << '\n';
+        std::cout << "PASS: original-world stage and repeat-run digests " << a.final << '\n';
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

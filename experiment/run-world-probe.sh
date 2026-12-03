@@ -24,4 +24,10 @@ p.write_text(s)
 PY
 cmake -S "$work/upstream" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build "$work/build" --parallel "${BUILD_JOBS:-2}"
-(cd "$work/build" && ./OpenAoK "$work/pack")
+# Run all gates independently, preserving diagnostic output if one fails.
+failed=0
+for stage in 1 2 3; do
+  echo "=== Native simulation gate $stage ==="
+  (cd "$work/build" && ./OpenAoK "$work/pack" "$stage") || failed=1
+done
+exit "$failed"

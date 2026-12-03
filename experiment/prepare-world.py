@@ -13,6 +13,15 @@ for id_, kind in [("1000", 37), ("1001", 40)]:
 # The native map layer setup expects a default land restriction at index 7
 # if no legacy villager name is present. Supply the same original land rules.
 rules["terrain_restrictions"] += [[1000, 0] for _ in range(6)]
+# Original citizens use their own gather/build roles, not legacy job IDs.
+for id_ in ("1002", "1003", "1004"):
+    rules["units"][id_]["train_loc"] = 1000
+for id_ in ("1000", "1001", "1002", "1003", "1004"):
+    rules["units"][id_]["base_armour"] = 0
+    rules["units"][id_]["rotation"] = 5
+rules["units"]["1000"]["search_radius"] = 8
+# Explicit attacks are tested before autonomous military behaviour.
+rules["units"]["1001"]["search_radius"] = 6
 def write(name, obj):
     (out / (name + ".json")).write_text(json.dumps(obj, indent=2) + "\n")
 write("rules", rules)
