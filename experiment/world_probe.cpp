@@ -257,7 +257,7 @@ struct AIResult {
     std::array<EmpiresAI::Stats,2> stats{};
     friend bool operator==(const AIResult&,const AIResult&)=default;
 };
-AIResult ai_match(uint32_t seed) {
+AIResult ai_match(uint32_t seed,bool improved) {
     Core::GameSetup setup{};
     setup.seed=seed;setup.map_size=48;setup.population_limit=25;
     setup.victory=Core::VictoryKind::Conquest;
@@ -289,14 +289,21 @@ AIResult ai_match(uint32_t seed) {
         // Near starting units, so the nodes are discoverable under normal fog.
         place(0,1005,bx+4,by+2);place(0,1006,bx-4,by-2);
         place(0,1005,bx+2,by-4);place(0,1006,bx-2,by+4);
+        if(improved) {
+            // Additional finite, gatherable deposits for extended matches;
+            // no automatic resource grants or free reinforcements.
+            place(0,1005,bx+6,by);place(0,1005,bx-6,by);
+            place(0,1006,bx,by+6);place(0,1006,bx,by-6);
+        }
     }
     ECS::Simulation sim;sim.InitFromFile(setup,file);
-    EmpiresAI::Policy a(1,(seed&1)==0),b(2,(seed&1)!=0);
+    EmpiresAI::Policy a(1,(seed&1)==0,improved),b(2,(seed&1)!=0,improved);
     AIResult result{};result.hash=1469598103934665603ull;
     auto mix=[&]{result.hash^=ECS::Digest::Of(sim.GetRegistry());result.hash*=1099511628211ull;};
     mix();
-    // Bounded 240 seconds of simulation per match; never fake a winner.
-    for(int t=0;t<15000;++t) {
+    // Baseline remains 240s; extended scenario allows 720s. Never fake a winner.
+    const int limit=improved?45000:15000;
+    for(int t=0;t<limit;++t) {
         if(t%64==0) {a.think(sim,t);b.think(sim,t);}
         sim.Update(16);result.ticks=t+1;
         if(t%512==0) mix();
@@ -309,50 +316,64 @@ AIResult ai_match(uint32_t seed) {
     a.observe(sim.GetRegistry());b.observe(sim.GetRegistry());
     mix();result.stats={a.stats,b.stats};return result;
 }
-void tournament(int count) {
-    int wins[3]={},stalls=0,attacks=0,scouts=0;
+void tournament(int count,bool improved) {
+    int wins[3]={},stalls=0,attacks=0,scouts=0,losses=0,damage=0,building_losses=0;
+    int damage_matches=0;
+    std::cout<<"Tournament profile="<<(improved?"coordinated-extended":"baseline")<<std::endl;
     AIResult first{};
     for(int i=0;i<count;++i) {
-        auto result=ai_match(101u+(uint32_t)i);
+        auto result=ai_match(101u+(uint32_t)i,improved);
         if(i==0) first=result;
         ++wins[result.winner];
         bool progress=true;
+        int match_damage=0;
         for(const auto& s:result.stats) {
             progress &= s.lodge && s.max_citizens>=4 && s.max_warriors>=1 && s.max_delivered>=10;
             attacks+=s.attacks;scouts+=s.scouts;
+            losses+=s.military_losses+s.citizen_losses;building_losses+=s.building_losses;
+            match_damage+=s.observed_damage;
         }
+        damage+=match_damage;if(match_damage>0) ++damage_matches;
         if(!progress) ++stalls;
         std::cout<<"AI seed="<<101+i<<" ticks="<<result.ticks<<" winner="<<result.winner
                  <<" progress="<<progress<<" hash="<<result.hash;
         for(const auto& s:result.stats)
             std::cout<<" [citizens="<<s.max_citizens<<" warriors="<<s.max_warriors
                      <<" delivered="<<s.max_delivered<<" lodge="<<s.lodge<<" shelter="<<s.shelter
-                     <<" attacks="<<s.attacks<<" scouts="<<s.scouts<<"]";
+                     <<" attacks="<<s.attacks<<" scouts="<<s.scouts
+                     <<" military_losses="<<s.military_losses<<" citizen_losses="<<s.citizen_losses
+                     <<" building_losses="<<s.building_losses<<" observed_damage="<<s.observed_damage<<"]";
         std::cout<<std::endl;
     }
-    auto repeat=ai_match(101);
+    auto repeat=ai_match(101,improved);
     std::cout<<"AI tournament summary: matches="<<count<<" seat1="<<wins[1]<<" seat2="<<wins[2]
              <<" no_winner="<<wins[0]<<" stalled="<<stalls<<" attack_orders="<<attacks
-             <<" scout_orders="<<scouts<<" same_seed_repeat="<<(repeat==first)<<std::endl;
+             <<" scout_orders="<<scouts<<" unit_losses="<<losses<<" building_losses="<<building_losses
+             <<" observed_damage="<<damage<<" matches_with_damage="<<damage_matches
+             <<" same_seed_repeat="<<(repeat==first)<<std::endl;
     check(repeat==first,"AI same-seed repeat including policy statistics and sampled digests");
     check(stalls==0,"both policies must develop economy and train military in every match");
     check(attacks>0 && scouts>0,"tournament exercises scouting and actual attack orders");
+    if(improved) {
+        check(damage_matches*100>=count*90,"at least 90% of extended matches show observed combat damage");
+        check((wins[1]+wins[2])*100>=count*30,"quality gate: at least 30% decisive native victories");
+    }
 }
 int main(int argc,char** argv) {
     try {
-        check(argc >= 2 && argc <= 4, "usage: world_probe pack-directory [stage 1|2|3|4] [AI match count]");
+        check(argc >= 2 && argc <= 4, "usage: world_probe pack-directory [stage 1|2|3|4|5] [AI match count]");
         const int stage = argc >= 3 ? std::atoi(argv[2]) : 1;
-        check(stage>=1 && stage<=4,"valid stage");
+        check(stage>=1 && stage<=5,"valid stage");
         std::string dir = argv[1];
         auto& cfg = Core::ConfigManager::Get();
         check(Core::Rules::Load(dir+"/rules.json"),"rules loaded");
         check(cfg.LoadExtractedData(dir+"/units.json",dir+"/graphics.json"),"original identities loaded");
         check(cfg.LoadTerrainData(dir+"/terrain.json"),"original terrain loaded");
         check(cfg.LoadInterfaceData(dir+"/interface.json"),"original interface metadata loaded");
-        if(stage==4) {
+        if(stage>=4) {
             int count=argc==4?std::atoi(argv[3]):100;
             check(count>=1 && count<=1000,"valid tournament count");
-            tournament(count);return 0;
+            tournament(count,stage==5);return 0;
         }
         auto a = match(42,stage);
         auto b = match(42,stage);

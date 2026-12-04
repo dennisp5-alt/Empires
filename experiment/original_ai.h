@@ -5,6 +5,9 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <cstdlib>
+#include "ecs/components/Health.h"
 #include <vector>
 #include "core/Command.h"
 #include "core/CommandQueue.h"
@@ -32,14 +35,19 @@ struct Stats {
     int max_citizens=0, max_warriors=0, max_delivered=0;
     bool lodge=false, shelter=false;
     int gathers=0, builds=0, trains=0, scouts=0, attacks=0;
+    int military_losses=0, citizen_losses=0, building_losses=0, observed_damage=0;
     friend bool operator==(const Stats&,const Stats&)=default;
 };
 struct Policy {
     P player;
     bool economic;
+    bool coordinated;
     Stats stats{};
+    std::map<E,std::pair<int,int>> previous_health;
+    int survey=-1;
+    uint64_t survey_started=0;
     unsigned scout_cursor=0;
-    Policy(P p,bool eco):player(p),economic(eco) {}
+    Policy(P p,bool eco,bool improved=false):player(p),economic(eco),coordinated(improved) {}
     template<class T> void issue(T order) { Core::CommandQueue::Get().PushCommand(order); }
     static int x(const entt::registry& r,E e) {return Physics::TileOf(r.get<C::Transform>(e).position.x);}
     static int y(const entt::registry& r,E e) {return Physics::TileOf(r.get<C::Transform>(e).position.y);}
@@ -69,6 +77,25 @@ struct Policy {
         return p && u && u->enabled && ECS::Players::CanPay(*p,u->costs,u->cost_count);
     }
     void observe(entt::registry& r) {
+        // Snapshot only our own living entities. Loss/damage counters are
+        // observations, not inferred from the number of attack orders.
+        std::map<E,std::pair<int,int>> current;
+        for(auto e:r.view<C::Identity,C::Owner,C::Health>()) {
+            if(r.get<C::Owner>(e).player_id!=player || !ECS::Combat::Alive(r,e)) continue;
+            const int kind=r.get<C::Identity>(e).unit_id;
+            if(kind<1000 || kind>1004) continue;
+            int hp=r.get<C::Health>(e).current_hp;
+            current[e]={kind,hp};
+            auto old=previous_health.find(e);
+            if(old!=previous_health.end()) stats.observed_damage+=std::max(0,old->second.second-hp);
+        }
+        for(const auto& [entity,old]:previous_health) if(!current.contains(entity)) {
+            stats.observed_damage+=old.second;
+            if(old.first==1000) ++stats.citizen_losses;
+            else if(old.first==1001) ++stats.military_losses;
+            else ++stats.building_losses;
+        }
+        previous_health=std::move(current);
         auto citizens=owned(r,1000), warriors=owned(r,1001);
         stats.max_citizens=std::max(stats.max_citizens,(int)citizens.size());
         stats.max_warriors=std::max(stats.max_warriors,(int)warriors.size());
@@ -103,7 +130,19 @@ struct Policy {
             }
         }
         auto build=[&](int kind) {
-            if(idle.empty() || !afford(r,kind)) return false;
+            if(!afford(r,kind)) return false;
+            if(idle.empty() && coordinated) {
+                // Do not wait forever for an idle citizen when housing or a
+                // replacement lodge is necessary. Reassign an empty-handed worker.
+                for(auto e:citizens) {
+                    const auto* w=r.try_get<C::Worker>(e);
+                    if(!w || w->state!=Core::UnitState::Gathering) continue;
+                    bool carrying=false;
+                    for(int amount:w->carried) carrying|=amount>0;
+                    if(!carrying) {idle.push_back(e);break;}
+                }
+            }
+            if(idle.empty()) return false;
             // Search deterministic rings, with enough separation from the base.
             for(int d=3;d<=7;++d) for(int dy=-d;dy<=d;++dy) for(int dx=-d;dx<=d;++dx) {
                 if(std::max(std::abs(dx),std::abs(dy))!=d) continue;
@@ -142,6 +181,7 @@ struct Policy {
         }
         for(auto e:idle) {
             bool want_food=food_workers<=wood_workers || food<50;
+            if(coordinated) want_food=food_workers<2*wood_workers || food<100;
             if(wood_workers==0 && food_workers>0) want_food=false;
             E target=entt::null;
             for(int attempt=0;attempt<2 && target==entt::null;++attempt) {
@@ -159,7 +199,8 @@ struct Policy {
                 if(want_food) ++food_workers;else ++wood_workers;
             }
         }
-        const int citizen_goal=economic?6:5;
+        const int citizen_goal=coordinated?(economic?8:6):(economic?6:5);
+        const int army_goal=coordinated?(economic?9:8):4;
         auto warriors=owned(r,1001);
         // At most one train command per decision: avoid double-spending a stockpile.
         if(ECS::Population::HasRoom(r,player,1)) {
@@ -168,7 +209,7 @@ struct Policy {
                 issue(Core::TrainCommand{base,1000,player}); ++stats.trains;
             } else {
                 bool trained=false;
-                if(warriors.size()<4) for(auto e:lodges) {
+                if((int)warriors.size()<army_goal) for(auto e:lodges) {
                     if(finished(r,e)&&queue_free(r,e)&&afford(r,1001)) {
                         issue(Core::TrainCommand{e,1001,player}); ++stats.trains;trained=true;break;
                     }
@@ -183,6 +224,7 @@ struct Policy {
     // Tactical orders: visible targets only; native movement/combat do execution.
     // Delay offensive movement to let both economies establish themselves.
     void military(ECS::Simulation& sim,uint64_t tick) {
+        if(coordinated) { coordinated_military(sim,tick);return; }
         auto& r=sim.GetRegistry();
         auto army=owned(r,1001), bases=owned(r,1002);
         if(army.empty()) return;
@@ -220,6 +262,75 @@ struct Policy {
             if(choice<0) choice=(int)(scout_cursor%9);
             scout_cursor=(unsigned)choice+1;
             issue(Core::MoveCommand{e,F(points[choice][0]),F(points[choice][1]),player});++stats.scouts;
+        }
+    }
+    // Shared offensive objective instead of distributing each warrior across
+    // unrelated survey points. Only target currently visible opposing units.
+    void coordinated_military(ECS::Simulation& sim,uint64_t tick) {
+        auto& r=sim.GetRegistry();
+        auto army=owned(r,1001), bases=owned(r,1002);
+        if(army.empty()) return;
+        int ax=0,ay=0;
+        for(auto e:army){ax+=x(r,e);ay+=y(r,e);}
+        ax/=(int)army.size();ay/=(int)army.size();
+        E target=entt::null;int best=std::numeric_limits<int>::max();
+        for(auto e:r.view<C::Owner,C::Identity,C::Transform,C::Health>()) {
+            if(r.get<C::Owner>(e).player_id!=3-player || !ECS::Combat::Alive(r,e) || !visible(r,e)) continue;
+            const int kind=r.get<C::Identity>(e).unit_id;
+            // Neutralize enemy troops first, then cut off reinforcements and
+            // destroy the economic centre. Workers are pursued when nearby.
+            const int priority=kind==1001?0:kind==1004?1:kind==1002?2:kind==1000?3:4;
+            const int score=priority*10000+distance(ax,ay,x(r,e),y(r,e));
+            if(score<best || (score==best && e<target)){best=score;target=e;}
+        }
+        if(target!=entt::null) {
+            for(auto e:army) {
+                auto c=r.try_get<C::Combat>(e);
+                if(!c) continue;
+                // Keep an ongoing swing on a living target, but let idle
+                // soldiers and chasers concentrate on the shared objective.
+                if(c->target==target && c->state!=C::CombatState::Idle) continue;
+                if(c->state==C::CombatState::Attacking && ECS::Combat::Alive(r,c->target)) continue;
+                issue(Core::AttackCommand{e,target,player});++stats.attacks;
+            }
+            return;
+        }
+        const uint64_t attack_at=economic?7500:5000;
+        if(tick<attack_at || (army.size()<3 && tick<11000)) return;
+        // Choose a single survey destination, then move the army together.
+        // Geometry only; no access to hidden enemy positions.
+        constexpr int points[][2]={{24,24},{32,32},{16,16},{40,40},{8,8},{32,16},{16,32},{40,8},{8,40},
+                                    {24,8},{24,40},{8,24},{40,24}};
+        constexpr int n=sizeof(points)/sizeof(points[0]);
+        bool reached=survey>=0 && distance(ax,ay,points[survey][0],points[survey][1])<=16;
+        bool expired=survey>=0 && tick-survey_started>=3500;
+        if(survey<0 || reached || expired) {
+            int next=-1;
+            for(int i=0;i<n;++i) {
+                int k=(int)((scout_cursor+i)%n);
+                if(!ECS::Vision::Explored(r,player,points[k][0],points[k][1])) {next=k;break;}
+            }
+            if(next<0) next=(int)(scout_cursor%n);
+            survey=next;scout_cursor=(unsigned)next+1;survey_started=tick;
+            std::vector<E> movers;
+            for(auto e:army) {
+                auto c=r.try_get<C::Combat>(e);
+                if(c && c->state==C::CombatState::Idle) movers.push_back(e);
+            }
+            if(!movers.empty()) {
+                issue(Core::FormationMoveCommand{movers,F(points[survey][0]),F(points[survey][1]),Core::Formation::Line,player});
+                ++stats.scouts;
+            }
+        } else {
+            // Reinforcements follow the same objective rather than wandering alone.
+            for(auto e:army) {
+                auto c=r.try_get<C::Combat>(e);
+                if(!c || c->state!=C::CombatState::Idle) continue;
+                auto path=r.try_get<C::Path>(e);
+                if(path && path->has_goal) continue;
+                if(distance(x(r,e),y(r,e),points[survey][0],points[survey][1])<=9) continue;
+                issue(Core::MoveCommand{e,F(points[survey][0]),F(points[survey][1]),player});++stats.scouts;
+            }
         }
     }
     void think(ECS::Simulation& sim,uint64_t tick) {

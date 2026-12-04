@@ -34,6 +34,8 @@ done
 echo "=== Stage 3 autonomous AI tournament ==="
 if [ "$failed" -eq 0 ]; then
   (cd "$work/build" && ./OpenAoK "$work/pack" 4 "${AI_MATCHES:-100}") || failed=1
+  echo "=== Stage 3B coordinated extended AI tournament ==="
+  (cd "$work/build" && ./OpenAoK "$work/pack" 5 "${AI_MATCHES:-100}") || failed=1
 else
   echo "AI tournament skipped: foundational regression failed"
 fi
