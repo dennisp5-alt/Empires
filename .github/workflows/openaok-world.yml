@@ -9,7 +9,7 @@ permissions:
 jobs:
   native-world:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install native build dependencies
@@ -17,4 +17,5 @@ jobs:
       - name: Compile and exercise the original-data world
         env:
           BUILD_JOBS: '2'
+          AI_MATCHES: '100'
         run: bash experiment/run-world-probe.sh

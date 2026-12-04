@@ -13,6 +13,7 @@ python3 "$here/prepare-world.py" "$work/pack"
 # Only the disposable checkout's entry point and compile configuration change.
 # This invokes the real simulation rather than a mock or rewritten mini-engine.
 cp "$here/world_probe.cpp" "$work/upstream/src/main.cpp"
+cp "$here/original_ai.h" "$work/upstream/src/original_ai.h"
 python3 - "$work/upstream/CMakeLists.txt" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1])
@@ -30,4 +31,10 @@ for stage in 1 2 3; do
   echo "=== Native simulation gate $stage ==="
   (cd "$work/build" && ./OpenAoK "$work/pack" "$stage") || failed=1
 done
+echo "=== Stage 3 autonomous AI tournament ==="
+if [ "$failed" -eq 0 ]; then
+  (cd "$work/build" && ./OpenAoK "$work/pack" 4 "${AI_MATCHES:-100}") || failed=1
+else
+  echo "AI tournament skipped: foundational regression failed"
+fi
 exit "$failed"

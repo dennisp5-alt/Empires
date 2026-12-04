@@ -23,6 +23,8 @@
 #include "ecs/components/Resource.h"
 #include "ecs/components/Transform.h"
 #include "scenario/Scenario.h"
+#include "original_ai.h"
+#include <array>
 
 namespace C = ECS::Components;
 using Core::Fixed32;
@@ -249,17 +251,109 @@ Outcome match(uint32_t seed, int stage) {
     outcome.final = ECS::Digest::Of(reg);
     return outcome;
 }
+struct AIResult {
+    uint64_t hash=0;
+    int ticks=0,winner=0;
+    std::array<EmpiresAI::Stats,2> stats{};
+    friend bool operator==(const AIResult&,const AIResult&)=default;
+};
+AIResult ai_match(uint32_t seed) {
+    Core::GameSetup setup{};
+    setup.seed=seed;setup.map_size=48;setup.population_limit=25;
+    setup.victory=Core::VictoryKind::Conquest;
+    setup.reveal=Core::Reveal::Normal;
+    setup.players[0].active=true;setup.players[0].civ=0;
+    Scenario::File file{};
+    file.width=48;file.height=48;file.enabled_players=2;
+    file.terrain.assign(48*48,0);file.elevation.assign(48*48,0);
+    file.victory.mode=Scenario::VictoryMode::Conquest;
+    int id=1;
+    auto place=[&](int player,int kind,int x,int y) {
+        Scenario::Unit u{};u.id=id++;u.unit_id=kind;
+        auto half=Fixed32(1)/Fixed32(2);
+        u.x=Fixed32(48-y)-half;u.y=Fixed32(x)+half;
+        file.players[player].units.push_back(u);
+    };
+    // Seeded geometry variation, without importing a map or random map script.
+    Core::Random rng(seed);
+    for(int p=1;p<=2;++p) {
+        auto& chair=setup.players[p];chair.active=true;chair.civ=1;
+        chair.computer=false; // custom policy, not original script interpreter
+        chair.name=p==1?"Ember":"Flint";
+        auto& f=file.players[p];f.active=true;f.human=true;f.civ=1;f.name=chair.name;
+        f.food=250;f.wood=200;f.stone=100;f.gold=100;f.stance[3-p]=3;
+        int base=p==1?10:36;
+        int bx=base+(int)rng.NextInt(5)-2,by=base+(int)rng.NextInt(5)-2;
+        place(p,1002,bx,by);
+        place(p,1000,bx+3,by);place(p,1000,bx,by+3);place(p,1000,bx-3,by);
+        // Near starting units, so the nodes are discoverable under normal fog.
+        place(0,1005,bx+4,by+2);place(0,1006,bx-4,by-2);
+        place(0,1005,bx+2,by-4);place(0,1006,bx-2,by+4);
+    }
+    ECS::Simulation sim;sim.InitFromFile(setup,file);
+    EmpiresAI::Policy a(1,(seed&1)==0),b(2,(seed&1)!=0);
+    AIResult result{};result.hash=1469598103934665603ull;
+    auto mix=[&]{result.hash^=ECS::Digest::Of(sim.GetRegistry());result.hash*=1099511628211ull;};
+    mix();
+    // Bounded 240 seconds of simulation per match; never fake a winner.
+    for(int t=0;t<15000;++t) {
+        if(t%64==0) {a.think(sim,t);b.think(sim,t);}
+        sim.Update(16);result.ticks=t+1;
+        if(t%512==0) mix();
+        auto v=ECS::Victory::Read(sim.GetRegistry());
+        if(v && v->over) {
+            result.winner=v->Won(1)?1:(v->Won(2)?2:0);
+            break;
+        }
+    }
+    a.observe(sim.GetRegistry());b.observe(sim.GetRegistry());
+    mix();result.stats={a.stats,b.stats};return result;
+}
+void tournament(int count) {
+    int wins[3]={},stalls=0,attacks=0,scouts=0;
+    AIResult first{};
+    for(int i=0;i<count;++i) {
+        auto result=ai_match(101u+(uint32_t)i);
+        if(i==0) first=result;
+        ++wins[result.winner];
+        bool progress=true;
+        for(const auto& s:result.stats) {
+            progress &= s.lodge && s.max_citizens>=4 && s.max_warriors>=1 && s.max_delivered>=10;
+            attacks+=s.attacks;scouts+=s.scouts;
+        }
+        if(!progress) ++stalls;
+        std::cout<<"AI seed="<<101+i<<" ticks="<<result.ticks<<" winner="<<result.winner
+                 <<" progress="<<progress<<" hash="<<result.hash;
+        for(const auto& s:result.stats)
+            std::cout<<" [citizens="<<s.max_citizens<<" warriors="<<s.max_warriors
+                     <<" delivered="<<s.max_delivered<<" lodge="<<s.lodge<<" shelter="<<s.shelter
+                     <<" attacks="<<s.attacks<<" scouts="<<s.scouts<<"]";
+        std::cout<<std::endl;
+    }
+    auto repeat=ai_match(101);
+    std::cout<<"AI tournament summary: matches="<<count<<" seat1="<<wins[1]<<" seat2="<<wins[2]
+             <<" no_winner="<<wins[0]<<" stalled="<<stalls<<" attack_orders="<<attacks
+             <<" scout_orders="<<scouts<<" same_seed_repeat="<<(repeat==first)<<std::endl;
+    check(repeat==first,"AI same-seed repeat including policy statistics and sampled digests");
+    check(stalls==0,"both policies must develop economy and train military in every match");
+    check(attacks>0 && scouts>0,"tournament exercises scouting and actual attack orders");
+}
 int main(int argc,char** argv) {
     try {
-        check(argc == 2 || argc == 3, "usage: world_probe pack-directory [stage 1|2|3]");
-        const int stage = argc == 3 ? std::atoi(argv[2]) : 1;
-        check(stage>=1 && stage<=3,"valid stage");
+        check(argc >= 2 && argc <= 4, "usage: world_probe pack-directory [stage 1|2|3|4] [AI match count]");
+        const int stage = argc >= 3 ? std::atoi(argv[2]) : 1;
+        check(stage>=1 && stage<=4,"valid stage");
         std::string dir = argv[1];
         auto& cfg = Core::ConfigManager::Get();
         check(Core::Rules::Load(dir+"/rules.json"),"rules loaded");
         check(cfg.LoadExtractedData(dir+"/units.json",dir+"/graphics.json"),"original identities loaded");
         check(cfg.LoadTerrainData(dir+"/terrain.json"),"original terrain loaded");
         check(cfg.LoadInterfaceData(dir+"/interface.json"),"original interface metadata loaded");
+        if(stage==4) {
+            int count=argc==4?std::atoi(argv[3]):100;
+            check(count>=1 && count<=1000,"valid tournament count");
+            tournament(count);return 0;
+        }
         auto a = match(42,stage);
         auto b = match(42,stage);
         check(a.initial == b.initial && a.after_move == b.after_move && a.final == b.final,
