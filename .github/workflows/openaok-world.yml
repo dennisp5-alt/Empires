@@ -18,4 +18,12 @@ jobs:
         env:
           BUILD_JOBS: '2'
           AI_MATCHES: '100'
+          AI_PAIR_SEEDS: '50'
         run: bash experiment/run-world-probe.sh
+      - name: Upload original native renderer preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: empires-native-preview
+          path: artifacts/empires-preview.bmp
+          if-no-files-found: warn

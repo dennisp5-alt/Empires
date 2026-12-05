@@ -14,6 +14,7 @@ python3 "$here/prepare-world.py" "$work/pack"
 # This invokes the real simulation rather than a mock or rewritten mini-engine.
 cp "$here/world_probe.cpp" "$work/upstream/src/main.cpp"
 cp "$here/original_ai.h" "$work/upstream/src/original_ai.h"
+cp "$here/original_view.h" "$work/upstream/src/original_view.h"
 python3 - "$work/upstream/CMakeLists.txt" <<'PY'
 import pathlib,sys
 p=pathlib.Path(sys.argv[1])
@@ -39,4 +40,10 @@ if [ "$failed" -eq 0 ]; then
 else
   echo "AI tournament skipped: foundational regression failed"
 fi
+echo "=== Stage 3C paired policy comparison and obstacle maps ==="
+(cd "$work/build" && ./OpenAoK "$work/pack" 6 "${AI_PAIR_SEEDS:-50}") || failed=1
+(cd "$work/build" && ./OpenAoK "$work/pack" 7 "${AI_MATCHES:-100}") || failed=1
+echo "=== Stage 4A native SDL graphics and input ==="
+mkdir -p "$here/../artifacts"
+(cd "$work/build" && ./OpenAoK "$work/pack" 8 "$here/../artifacts/empires-preview.bmp") || failed=1
 exit "$failed"

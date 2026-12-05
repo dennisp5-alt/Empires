@@ -24,6 +24,7 @@
 #include "ecs/components/Transform.h"
 #include "scenario/Scenario.h"
 #include "original_ai.h"
+#include "original_view.h"
 #include <array>
 
 namespace C = ECS::Components;
@@ -257,7 +258,7 @@ struct AIResult {
     std::array<EmpiresAI::Stats,2> stats{};
     friend bool operator==(const AIResult&,const AIResult&)=default;
 };
-AIResult ai_match(uint32_t seed,bool improved) {
+void init_ai_world(ECS::Simulation& sim,uint32_t seed,bool extended,bool obstacles=false) {
     Core::GameSetup setup{};
     setup.seed=seed;setup.map_size=48;setup.population_limit=25;
     setup.victory=Core::VictoryKind::Conquest;
@@ -289,20 +290,36 @@ AIResult ai_match(uint32_t seed,bool improved) {
         // Near starting units, so the nodes are discoverable under normal fog.
         place(0,1005,bx+4,by+2);place(0,1006,bx-4,by-2);
         place(0,1005,bx+2,by-4);place(0,1006,bx-2,by+4);
-        if(improved) {
+        if(extended) {
             // Additional finite, gatherable deposits for extended matches;
             // no automatic resource grants or free reinforcements.
             place(0,1005,bx+6,by);place(0,1005,bx-6,by);
             place(0,1006,bx,by+6);place(0,1006,bx,by-6);
         }
     }
-    ECS::Simulation sim;sim.InitFromFile(setup,file);
-    EmpiresAI::Policy a(1,(seed&1)==0,improved),b(2,(seed&1)!=0,improved);
+    if(obstacles) {
+        // A connected central water barrier, with three wide crossings.
+        // Scenario files are rotated onto the engine grid at initialization.
+        for(int x=23;x<=25;++x) for(int y=3;y<=44;++y) {
+            if(std::abs(y-12)<=2 || std::abs(y-24)<=2 || std::abs(y-36)<=2) continue;
+            file.terrain[x*48+(47-y)]=1;
+        }
+    }
+    sim.InitFromFile(setup,file);
+}
+AIResult ai_match(uint32_t seed,bool improved,int profile=0,bool swapped=false) {
+    ECS::Simulation sim;
+    init_ai_world(sim,seed,improved||profile!=0,profile==2);
+    // Profile 1: same strategy personality for both seats, identical resources,
+    // time and map across both seat assignments. Only policy revision differs.
+    const bool eco=(seed&1)==0;
+    EmpiresAI::Policy a(1,eco,profile==1?!swapped:improved),
+                     b(2,profile==1?eco:!eco,profile==1?swapped:improved);
     AIResult result{};result.hash=1469598103934665603ull;
     auto mix=[&]{result.hash^=ECS::Digest::Of(sim.GetRegistry());result.hash*=1099511628211ull;};
     mix();
     // Baseline remains 240s; extended scenario allows 720s. Never fake a winner.
-    const int limit=improved?45000:15000;
+    const int limit=(improved||profile!=0)?45000:15000;
     for(int t=0;t<limit;++t) {
         if(t%64==0) {a.think(sim,t);b.think(sim,t);}
         sim.Update(16);result.ticks=t+1;
@@ -359,17 +376,109 @@ void tournament(int count,bool improved) {
         check((wins[1]+wins[2])*100>=count*30,"quality gate: at least 30% decisive native victories");
     }
 }
+void robustness(int count,int profile) {
+    int progress_fail=0,damage_count=0,decisive=0,new_wins=0,old_wins=0,draws=0;
+    AIResult first{};
+    const int runs=profile==1?2*count:count;
+    for(int i=0;i<runs;++i) {
+        bool swap=profile==1 && i%2;
+        uint32_t seed=301u+(uint32_t)(profile==1?i/2:i);
+        auto r=ai_match(seed,true,profile,swap);
+        if(i==0) first=r;
+        bool progress=true;int damage=0;
+        for(const auto& s:r.stats) {
+            progress &= s.lodge && s.max_citizens>=4 && s.max_warriors>=1 && s.max_delivered>=10;
+            damage+=s.observed_damage;
+        }
+        progress_fail+=!progress;damage_count+=damage>0;decisive+=r.winner!=0;
+        if(!r.winner) ++draws;
+        else if(profile==1) {
+            if(r.winner==(swap?2:1)) ++new_wins;else ++old_wins;
+        }
+        std::cout<<"Robustness profile="<<profile<<" seed="<<seed<<" swap="<<swap
+                 <<" winner="<<r.winner<<" progress="<<progress<<" damage="<<damage
+                 <<" ticks="<<r.ticks<<" hash="<<r.hash<<std::endl;
+    }
+    bool repeat=ai_match(301,true,profile,false)==first;
+    std::cout<<"Robustness summary profile="<<profile<<" matches="<<runs<<" decisive="<<decisive
+             <<" coordinated_wins="<<new_wins<<" baseline_wins="<<old_wins<<" timeouts="<<draws
+             <<" progress_failures="<<progress_fail<<" damage_matches="<<damage_count
+             <<" deterministic="<<repeat<<std::endl;
+    check(repeat,"robustness repeat deterministic");
+    check(progress_fail*100<=runs*5,"at least 95% of matches develop both economies");
+    check(damage_count*100>=runs*80,"at least 80% of matches show damage");
+    // The A/B win ratio is an observation, not a forced acceptance result.
+    if(profile==2) check(decisive*100>=runs*20,"obstacle profile: at least 20% decisive");
+}
+void view_probe(const std::string& output) {
+    ECS::Simulation sim;init_ai_world(sim,301,true,true);
+    auto& reg=sim.GetRegistry();
+    EmpiresView::Controller controller(1);
+    auto citizens=find(reg,1000,1);
+    check(citizens.size()==3,"view fixture citizens");
+    auto e=citizens.front();
+    const auto start=reg.get<C::Transform>(e).position;
+    auto screen=controller.project(start.x,start.y);
+    check(controller.tap(sim,screen.x,screen.y),"select own citizen");
+    check(controller.selected==e,"selected entity identity");
+    auto opposite=find(reg,1000,2).front();
+    auto op=reg.get<C::Transform>(opposite).position;
+    auto hidden=controller.project(op.x,op.y);
+    check(controller.pick(sim,hidden.x,hidden.y)==entt::null,"hidden enemy not selectable");
+    check(!controller.tap(sim,950,530),"outside map rejected");
+    // Use a legal nearby tile which does not contain a selectable entity.
+    int tx=Physics::TileOf(start.x),ty=Physics::TileOf(start.y);
+    SDL_Point destination{};bool found=false;
+    for(int dy=-5;dy<=5 && !found;++dy) for(int dx=-5;dx<=5 && !found;++dx) {
+        if(std::abs(dx)+std::abs(dy)<4) continue;
+        int x=tx+dx,y=ty+dy;
+        if(!sim.GetGrid().IsWalkable(x,y)) continue;
+        auto p=controller.project(Fixed32(x),Fixed32(y));
+        if(controller.pick(sim,p.x,p.y)!=entt::null) continue;
+        destination=p;found=true;
+    }
+    check(found && controller.tap(sim,destination.x,destination.y),"tap issues move");
+    for(int t=0;t<1200;++t) sim.Update(16);
+    auto after=reg.get<C::Transform>(e).position;
+    check(after.x!=start.x || after.y!=start.y,"tap-driven movement in actual simulation");
+    auto expected=controller.unproject(destination.x,destination.y);
+    check(std::abs((after.x-expected.x).ToFloat())<1.1f &&
+          std::abs((after.y-expected.y).ToFloat())<1.1f,"tap world-coordinate arrival");
+    // Also test the original selection and command routing for gathering.
+    entt::entity node=entt::null;
+    for(auto n:reg.view<C::Identity,C::Resource,C::Transform>()) {
+        if(reg.get<C::Identity>(n).unit_id==1005 && controller.visible(sim,n)) {node=n;break;}
+    }
+    check(node!=entt::null,"visible gather target");
+    auto np=reg.get<C::Transform>(node).position;
+    auto ns=controller.project(np.x,np.y);
+    check(controller.tap(sim,ns.x,ns.y),"tap issues gather");
+    auto orders=Core::CommandQueue::Get().PopAllCommands();
+    check(orders.size()==1 && std::holds_alternative<Core::GatherCommand>(orders.front()),"gather command mapping");
+    Core::CommandQueue::Get().PushCommand(orders.front());
+    for(int t=0;t<500;++t)sim.Update(16);
+    const auto digest=ECS::Digest::Of(reg);
+    check(EmpiresView::snapshot(sim,controller,output),"original SDL software rendering and BMP export");
+    check(digest==ECS::Digest::Of(reg),"renderer does not mutate simulation");
+    std::cout<<"PASS 4A original renderer, fog filtering, tap selection, coordinate mapping, move/gather command routing and screenshot "<<output<<std::endl;
+}
 int main(int argc,char** argv) {
     try {
-        check(argc >= 2 && argc <= 4, "usage: world_probe pack-directory [stage 1|2|3|4|5] [AI match count]");
+        check(argc >= 2 && argc <= 4, "usage: world_probe pack-directory [stage 1|2|3|4|5|6|7|8] [count or BMP path]");
         const int stage = argc >= 3 ? std::atoi(argv[2]) : 1;
-        check(stage>=1 && stage<=5,"valid stage");
+        check(stage>=1 && stage<=8,"valid stage");
         std::string dir = argv[1];
         auto& cfg = Core::ConfigManager::Get();
         check(Core::Rules::Load(dir+"/rules.json"),"rules loaded");
         check(cfg.LoadExtractedData(dir+"/units.json",dir+"/graphics.json"),"original identities loaded");
         check(cfg.LoadTerrainData(dir+"/terrain.json"),"original terrain loaded");
         check(cfg.LoadInterfaceData(dir+"/interface.json"),"original interface metadata loaded");
+        if(stage==8) {view_probe(argc==4?argv[3]:"empires-preview.bmp");return 0;}
+        if(stage>=6) {
+            int count=argc==4?std::atoi(argv[3]):100;
+            check(count>=1 && count<=1000,"valid robustness count");
+            robustness(count,stage==6?1:2);return 0;
+        }
         if(stage>=4) {
             int count=argc==4?std::atoi(argv[3]):100;
             check(count>=1 && count<=1000,"valid tournament count");
